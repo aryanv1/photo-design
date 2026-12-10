@@ -30,7 +30,7 @@
 </head>
 <body class="idle">
 <canvas id="c"></canvas>
-<div id="drop"><div><strong>Drop a photo here</strong>or use "Choose photo". You can also save one as <code>photo.jpeg</code> next to this page.</div></div>
+<div id="drop"><div><strong>Drop a photo here</strong>or use "Choose photo". You can also save one as <code>image.png</code> next to this page.</div></div>
 <div id="ui">
   <label>Choose photo<input id="file" type="file" accept="image/*"></label>
   <button id="replay">Replay</button>
@@ -42,7 +42,7 @@
 const params = new URLSearchParams(location.search);
 const MESSAGE = params.get('msg') || 'Happy Birthday my Love ❤️';
 const FONT_CSS = +params.get('size') || 7;          // character size in CSS px
-const PHOTO = params.get('photo') || 'photo.jpeg';
+const PHOTO = params.get('photo') || 'image.png';
 const GLOW = params.has('glow') ? +params.get('glow') : 0.22; // 0 = pure characters
 const TYPE_MS = 2600, REVEAL_MS = 3200, MSG_DELAY = 600, MSG_MS = 2400;
 

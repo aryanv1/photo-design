@@ -50,7 +50,7 @@ const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 let W, H, dpr, fontPx, cw, lh, cols, rows;
 let codeLayer, photoLayer, glowLayer, img = null, imgRect, cellColors = [], chars = [];
-let t0 = 0, hearts = [], raf = 0;
+let t0 = 0, raf = 0;
 
 // The text the portrait is drawn with: this script's own source.
 const SOURCE = document.getElementById('src').textContent.replace(/\s+/g, ' ').trim();
@@ -158,7 +158,8 @@ function drawMessage(p, now) {
   // handwritten wipe, left to right
   ctx.save();
   ctx.beginPath(); ctx.rect(x - size, 0, (w + size * 2) * ease(p), H); ctx.clip();
-  const pulse = 1 + 0.25 * Math.sin(now / 400);
+  msgBox = { x, y, w, size };
+  const pulse = 1 + 0.6 * beat(now);
   ctx.textBaseline = 'middle';
   ctx.shadowColor = 'rgba(255,92,138,0.9)'; ctx.shadowBlur = size * 0.35 * pulse;
   ctx.fillStyle = '#ffd6e2';
@@ -166,18 +167,151 @@ function drawMessage(p, now) {
   ctx.shadowBlur = 0; ctx.fillStyle = '#fff';
   ctx.fillText(MESSAGE, x, y);
   ctx.restore();
+}
 
-  // floating hearts
-  if (p >= 1 && Math.random() < 0.12) hearts.push({ x: Math.random() * W, y: H + 20, v: (0.6 + Math.random()) * dpr, s: (10 + Math.random() * 18) * dpr, a: 1, d: Math.random() * 6 });
-  ctx.textBaseline = 'middle';
-  for (const h of hearts) {
-    h.y -= h.v * 1.6; h.a -= 0.0035; h.d += 0.03;
-    ctx.globalAlpha = Math.max(0, h.a) * 0.85;
-    ctx.font = `${h.s}px serif`;
-    ctx.fillText('❤️', h.x + Math.sin(h.d) * 12 * dpr, h.y);
-  }
+// ---------------- love effects ----------------
+// double "lub-dub" heartbeat, 0..~1, about 55 bpm
+function beat(now) {
+  const ph = (now % 1100) / 1100;
+  return Math.exp(-(((ph - 0.05) / 0.045) ** 2)) + 0.55 * Math.exp(-(((ph - 0.25) / 0.05) ** 2));
+}
+
+function heartPath(x, s) {
+  x.beginPath();
+  x.moveTo(0, -0.2 * s);
+  x.bezierCurveTo(-0.1 * s, -0.5 * s, -0.5 * s, -0.5 * s, -0.5 * s, -0.15 * s);
+  x.bezierCurveTo(-0.5 * s, 0.15 * s, -0.2 * s, 0.3 * s, 0, 0.5 * s);
+  x.bezierCurveTo(0.2 * s, 0.3 * s, 0.5 * s, 0.15 * s, 0.5 * s, -0.15 * s);
+  x.bezierCurveTo(0.5 * s, -0.5 * s, 0.1 * s, -0.5 * s, 0, -0.2 * s);
+}
+
+// pre-rendered glowing heart and petal sprites (drawImage is far cheaper than shadows per frame)
+const HEART_COLORS = ['#ff0a54', '#ff4d6d', '#ff8fab', '#ffb3c6', '#ff477e'];
+const heartSprites = HEART_COLORS.map(col => {
+  const c = document.createElement('canvas'); c.width = c.height = 96;
+  const x = c.getContext('2d'); x.translate(48, 50);
+  x.shadowColor = col; x.shadowBlur = 18;
+  const g = x.createLinearGradient(0, -24, 0, 24);
+  g.addColorStop(0, '#fff0f4'); g.addColorStop(0.35, col); g.addColorStop(1, col);
+  heartPath(x, 52); x.fillStyle = g; x.fill();
+  return c;
+});
+const petalSprite = (() => {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 40;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(26, 16, 2, 32, 20, 30);
+  g.addColorStop(0, '#ff8fa3'); g.addColorStop(0.6, '#e5173f'); g.addColorStop(1, '#8a0a24');
+  x.fillStyle = g;
+  x.beginPath(); x.moveTo(4, 20);
+  x.bezierCurveTo(14, 0, 46, -2, 60, 18); x.bezierCurveTo(46, 40, 14, 40, 4, 20); x.fill();
+  return c;
+})();
+
+let hearts = [], petals = [], sparkles = [], bursts = [], bigHeart = [], msgBox = null, lastNow = 0;
+
+function sprite(c, x, y, s, rot = 0, a = 1, sy = 1) {
+  ctx.globalAlpha = Math.max(0, Math.min(1, a));
+  ctx.setTransform(s * Math.cos(rot), s * Math.sin(rot), -s * sy * Math.sin(rot), s * sy * Math.cos(rot), x, y);
+  ctx.drawImage(c, -c.width / 2, -c.height / 2);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
-  hearts = hearts.filter(h => h.a > 0 && h.y > -40);
+}
+
+function heartCurve(t) { // classic parametric heart, roughly -1..1
+  return [Math.pow(Math.sin(t), 3), -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 16];
+}
+
+function buildBigHeart() {
+  bigHeart = [];
+  const N = 120;
+  for (let i = 0; i < N; i++) {
+    bigHeart.push({ t: (i / N) * Math.PI * 2, sx: Math.random() * W, sy: Math.random() * H,
+      delay: Math.random() * 900, k: (i * 7) % HEART_COLORS.length, s: 0.18 + Math.random() * 0.14, spin: (Math.random() - 0.5) * 6 });
+  }
+}
+
+// behind the message: pink heartbeat glow, a heart drawn with hearts, falling rose petals
+function drawLoveBack(lt, now, dt) {
+  if (lt <= 0) return;
+  const b = beat(now), area = imgRect || { x: 0, y: 0, w: W, h: H };
+  const on = ease(lt / 1500);
+
+  // heartbeat vignette
+  const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.25, W / 2, H / 2, Math.max(W, H) * 0.75);
+  vg.addColorStop(0, 'rgba(255,40,100,0)');
+  vg.addColorStop(1, `rgba(255,40,100,${(0.16 + 0.16 * b) * on})`);
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+
+  // hearts fly in from everywhere and settle into one big beating heart around the photo
+  const cx = W / 2, cy = area.y + area.h * 0.44;
+  const R = Math.min(area.w * 0.48, area.h * 0.42) * (1 + 0.045 * b);
+  for (const p of bigHeart) {
+    const k = ease((lt - 300 - p.delay) / 1800);
+    if (k <= 0) continue;
+    const [hx, hy] = heartCurve(p.t);
+    const tx = cx + hx * R, ty = cy + hy * R;
+    const x = p.sx + (tx - p.sx) * k, y = p.sy + (ty - p.sy) * k;
+    sprite(heartSprites[p.k], x, y, p.s * dpr * (1 + 0.35 * b), (1 - k) * p.spin, k * 0.95);
+  }
+
+  // rose petals drifting down
+  if (petals.length < 22 && Math.random() < 0.15 * on) petals.push({ x: Math.random() * W, y: -30 * dpr, vy: (0.7 + Math.random() * 0.9) * dpr,
+    sway: Math.random() * 6, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.05, flip: Math.random() * 6, s: (0.35 + Math.random() * 0.4) * dpr });
+  for (const p of petals) {
+    p.y += p.vy * dt; p.sway += 0.02 * dt; p.rot += p.vr * dt; p.flip += 0.06 * dt;
+    sprite(petalSprite, p.x + Math.sin(p.sway) * 30 * dpr, p.y, p.s, p.rot, 0.8, Math.cos(p.flip));
+  }
+  petals = petals.filter(p => p.y < H + 40 * dpr);
+}
+
+// in front of the message: sparkles, rising hearts, tap bursts
+function drawLoveFront(lt, now, dt) {
+  if (lt > 0) {
+    // sparkles twinkle around the message and along the big heart
+    if (Math.random() < 0.6) {
+      let x, y;
+      if (msgBox && Math.random() < 0.55) { x = msgBox.x + Math.random() * msgBox.w; y = msgBox.y + (Math.random() - 0.5) * msgBox.size; }
+      else { const area = imgRect || { x: 0, y: 0, w: W, h: H }; const [hx, hy] = heartCurve(Math.random() * 7);
+        const R = Math.min(area.w * 0.48, area.h * 0.42); x = W / 2 + hx * R; y = area.y + area.h * 0.44 + hy * R; }
+      sparkles.push({ x, y, life: 0, s: (3 + Math.random() * 6) * dpr });
+    }
+    ctx.fillStyle = '#fff';
+    ctx.shadowColor = '#ff8fab'; ctx.shadowBlur = 8 * dpr;
+    for (const s of sparkles) {
+      s.life += 0.025 * dt;
+      const a = Math.sin(Math.min(1, s.life) * Math.PI), r = s.s * a;
+      ctx.globalAlpha = a;
+      ctx.beginPath(); ctx.moveTo(s.x, s.y - r);
+      ctx.quadraticCurveTo(s.x, s.y, s.x + r, s.y); ctx.quadraticCurveTo(s.x, s.y, s.x, s.y + r);
+      ctx.quadraticCurveTo(s.x, s.y, s.x - r, s.y); ctx.quadraticCurveTo(s.x, s.y, s.x, s.y - r); ctx.fill();
+    }
+    ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+    sparkles = sparkles.filter(s => s.life < 1);
+
+    // hearts rising from the bottom
+    if (lt > MSG_MS && Math.random() < 0.14) hearts.push({ x: Math.random() * W, y: H + 30 * dpr, v: (0.8 + Math.random()) * dpr,
+      s: (0.2 + Math.random() * 0.3) * dpr, a: 1, d: Math.random() * 6, k: (Math.random() * HEART_COLORS.length) | 0 });
+    for (const h of hearts) {
+      h.y -= h.v * 1.6 * dt; h.a -= 0.003 * dt; h.d += 0.03 * dt;
+      sprite(heartSprites[h.k], h.x + Math.sin(h.d) * 14 * dpr, h.y, h.s, Math.sin(h.d) * 0.3, h.a * 0.9);
+    }
+    hearts = hearts.filter(h => h.a > 0 && h.y > -60 * dpr);
+  }
+
+  // tap / click anywhere: a burst of hearts
+  for (const p of bursts) {
+    p.vy += 0.12 * dpr * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= 0.016 * dt;
+    sprite(heartSprites[p.k], p.x, p.y, p.s * (0.6 + 0.4 * p.life), p.vx * 0.05, p.life);
+  }
+  bursts = bursts.filter(p => p.life > 0);
+}
+
+function burstAt(x, y) {
+  for (let i = 0; i < 26; i++) {
+    const a = (i / 26) * Math.PI * 2, sp = (3 + Math.random() * 5) * dpr;
+    bursts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 2 * dpr, life: 1,
+      s: (0.2 + Math.random() * 0.25) * dpr, k: (Math.random() * HEART_COLORS.length) | 0 });
+  }
 }
 
 function frame(now) {
@@ -218,14 +352,20 @@ function frame(now) {
         }
       }
     }
-    drawMessage((t - TYPE_MS - REVEAL_MS - MSG_DELAY) / MSG_MS, now);
+    const lt = t - TYPE_MS - REVEAL_MS - MSG_DELAY;
+    const dt = Math.min(3, (now - (lastNow || now)) / 16.67 || 1);
+    drawLoveBack(lt, now, dt);
+    drawMessage(lt / MSG_MS, now);
+    drawLoveFront(lt, now, dt);
   }
+  lastNow = now;
   raf = requestAnimationFrame(frame);
 }
 
 function start() {
   cancelAnimationFrame(raf);
-  layout(); buildLayers(); hearts = [];
+  layout(); buildLayers(); buildBigHeart();
+  hearts = []; petals = []; sparkles = []; bursts = []; msgBox = null; lastNow = 0;
   t0 = performance.now();
   raf = requestAnimationFrame(frame);
 }
@@ -246,6 +386,7 @@ function readFile(f) {
 
 document.getElementById('file').onchange = e => readFile(e.target.files[0]);
 document.getElementById('replay').onclick = start;
+canvas.addEventListener('pointerdown', e => { if (img) burstAt(e.clientX * dpr, e.clientY * dpr); });
 addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
 addEventListener('dragleave', () => document.body.classList.remove('dragging'));
 addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('dragging'); readFile(e.dataTransfer.files[0]); });
@@ -267,7 +408,7 @@ document.getElementById('record').onclick = async () => {
   };
   btn.textContent = 'Recording…'; btn.disabled = true;
   start(); rec.start();
-  setTimeout(() => rec.stop(), TYPE_MS + REVEAL_MS + MSG_DELAY + MSG_MS + 4000);
+  setTimeout(() => rec.stop(), TYPE_MS + REVEAL_MS + MSG_DELAY + MSG_MS + 7000);
 };
 
 document.fonts.ready.then(() => { layout(); buildLayers(); useImage(PHOTO); });
